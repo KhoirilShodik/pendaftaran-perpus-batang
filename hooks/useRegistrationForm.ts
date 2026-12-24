@@ -100,9 +100,40 @@ export function useRegistrationForm() {
     }
   }
 
+  const MAX_FILE_SIZE = 2 * 1024 * 1024
+  const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png']
+  const ALLOWED_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png']
+
+  const formatFileSizeMB = (bytes: number) =>
+    (bytes / (1024 * 1024)).toFixed(2).replace('.', ',')
+
+  const validateImageFile = (file: File): string | null => {
+    const ext = file.name.split('.').pop()?.toLowerCase() || ''
+    const isValidType = file.type
+      ? ALLOWED_IMAGE_TYPES.includes(file.type)
+      : ALLOWED_IMAGE_EXTENSIONS.includes(ext)
+
+    if (!isValidType || (ext && !ALLOWED_IMAGE_EXTENSIONS.includes(ext))) {
+      return 'Format file harus JPG atau PNG.'
+    }
+
+    if (file.size > MAX_FILE_SIZE) {
+      return `Ukuran file terlalu besar (${formatFileSizeMB(file.size)} MB). Maksimal 2 MB.`
+    }
+
+    return null
+  }
+
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>, type: 'pasFoto' | 'fotoKtp') => {
     const file = e.target.files?.[0]
     if (!file) return
+
+    const validationError = validateImageFile(file)
+    if (validationError) {
+      setErrors(prev => ({ ...prev, [type]: validationError }))
+      e.target.value = ''
+      return
+    }
 
     setErrors(prev => {
       const newErrs = { ...prev }
@@ -121,8 +152,9 @@ export function useRegistrationForm() {
   }
 
   const handleCameraCapture = (file: File, type: 'pasFoto' | 'fotoKtp') => {
-    if (file.size > 2 * 1024 * 1024) {
-      setErrors(prev => ({ ...prev, [type]: 'Ukuran foto melebihi 2MB' }))
+    const validationError = validateImageFile(file)
+    if (validationError) {
+      setErrors(prev => ({ ...prev, [type]: validationError }))
       return
     }
     const previewUrl = URL.createObjectURL(file)
