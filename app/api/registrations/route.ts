@@ -1,13 +1,45 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { jwtVerify } from 'jose'
 import pool from '@/lib/db'
 
+async function verifyAdminRequest(
+  req: NextRequest
+): Promise<{ adminIdentity: string } | { error: NextResponse }> {
+  const token = req.cookies.get('admin_token')?.value
+  if (!token) {
+    return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) }
+  }
+
+  const jwtSecret = process.env.JWT_SECRET
+  if (!jwtSecret) {
+    return { error: NextResponse.json({ error: 'Server auth misconfigured' }, { status: 500 }) }
+  }
+
+  try {
+    const secret = new TextEncoder().encode(jwtSecret)
+    const { payload } = await jwtVerify(token, secret)
+    const adminIdentity =
+      (typeof payload.email === 'string' && payload.email.trim()) ||
+      (typeof payload.username === 'string' && payload.username.trim()) ||
+      ''
+
+    if (!adminIdentity) {
+      return { error: NextResponse.json({ error: 'Invalid Token' }, { status: 401 }) }
+    }
+
+    return { adminIdentity }
+  } catch {
+    return { error: NextResponse.json({ error: 'Invalid Token' }, { status: 401 }) }
+  }
+}
+
 // ============================================================
-// GET — Ambil Semua Registrations (Untuk Dashboard Admin)
+// GET — Ambil Semua Registrations (Admin) / Cek Status via ticket_no (Publik)
 // ============================================================
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url)
-    const ticketNo = searchParams.get('ticket_no')
+    const ticketNo = searchParams.get('ticket_no')?.trim()
 
     if (ticketNo) {
       const [rows] = await pool.execute(
@@ -21,6 +53,9 @@ export async function GET(req: NextRequest) {
       }
       return NextResponse.json({ data: data[0] })
     }
+
+    const auth = await verifyAdminRequest(req)
+    if ('error' in auth) return auth.error
 
     const [rows] = await pool.execute(
       `SELECT id, ticket_no, member_no, end_date, fullname, place_of_birth, date_of_birth, address, kecamatan, kelurahan, 
@@ -90,24 +125,14 @@ export async function POST(req: NextRequest) {
 // PATCH — Update Status (Approve/Reject) + Integrasi PHP Bridge
 // ============================================================
 export async function PATCH(req: NextRequest) {
+  // 1. Verifikasi Admin Wajib + Identitas Audit Trail dari Cookie JWT
+  const auth = await verifyAdminRequest(req)
+  if ('error' in auth) return auth.error
+  const adminIdentity = auth.adminIdentity
+
   try {
     const body = await req.json()
     const { id, status, reject_reason } = body
-
-    // 1. Audit Trail: Ambil Identitas Admin dari Cookie JWT
-    const token = req.cookies.get('admin_token')?.value;
-    let adminIdentity = 'admin.perpus';
-
-    if (token) {
-      try {
-        const { jwtVerify } = await import('jose');
-        const secret = new TextEncoder().encode(process.env.JWT_SECRET);
-        const { payload } = await jwtVerify(token, secret);
-        adminIdentity = (payload.email as string) || (payload.username as string) || adminIdentity;
-      } catch (e) {
-        console.error('Invalid token for audit trail, using default.');
-      }
-    }
 
     let memberNo = null;
     let endDate = null;
@@ -171,7 +196,9 @@ export async function PATCH(req: NextRequest) {
         education_level_id: reg.education_level_id || 1,
         sex_id: reg.sex_id || 1,
         agama_id: reg.agama_id || 1,
-        marital_status_id: reg.marital_status_id
+        marital_status_id: reg.marital_status_id,
+        job_id: reg.job_id,       // FIX: kirim job_id agar pekerjaan masuk ke INLIS
+        phone: reg.phone          // FIX: kirim phone agar telepon rumah masuk ke INLIS
       };
 
       try {

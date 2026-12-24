@@ -20,15 +20,26 @@ export async function middleware(request: NextRequest) {
   }
 
   // Protect admin API endpoints
-  const isAdminApi = request.nextUrl.pathname.startsWith('/api/admin') || 
-                     (request.nextUrl.pathname === '/api/registrations' && request.method === 'PATCH');
+  const isRegistrationsPath = request.nextUrl.pathname === '/api/registrations';
+  const hasTicketNo = Boolean(request.nextUrl.searchParams.get('ticket_no')?.trim());
+  const isProtectedRegistrationsRequest =
+    isRegistrationsPath &&
+    (request.method === 'PATCH' || (request.method === 'GET' && !hasTicketNo));
+
+  const isAdminApi =
+    request.nextUrl.pathname.startsWith('/api/admin') ||
+    isProtectedRegistrationsRequest;
 
   if (isAdminApi) {
     if (!token) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    const jwtSecret = process.env.JWT_SECRET;
+    if (!jwtSecret) {
+      return NextResponse.json({ error: 'Server auth misconfigured' }, { status: 500 });
+    }
     try {
-      const secret = new TextEncoder().encode(process.env.JWT_SECRET);
+      const secret = new TextEncoder().encode(jwtSecret);
       await jwtVerify(token, secret);
     } catch (err) {
       return NextResponse.json({ error: 'Invalid Token' }, { status: 401 });
